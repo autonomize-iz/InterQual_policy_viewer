@@ -1,0 +1,17 @@
+[project]
+name = "policy-viewer"
+version = "0.1.0"
+description = "Trace InterQual policy JSON and PDF back to the source XML"
+requires-python = ">=3.12"
+dependencies = [
+    "nicegui>=4.1.0",
+    "pymupdf>=2.2",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
