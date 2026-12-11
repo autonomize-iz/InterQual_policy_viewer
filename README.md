@@ -1,6 +1,6 @@
 # Policy Trace
 
-A local app for clinical reviewers to check that a Decide **JSON** policy matches the InterQual **XML** export it was built from, with the **PDF** rendering alongside as a reading aid.
+An app for clinical reviewers to check that a Decide **JSON** policy matches the InterQual **XML** export it was built from, with the **PDF** rendering alongside as a reading aid.
 
 Click any question, answer, rule or note in one view to highlight the same item in the other two.
 
@@ -12,7 +12,30 @@ uv run python -m policy_viewer --xml policy.xml --json policy.json --pdf policy.
 
 The app opens in your browser at http://localhost:8710. The PDF is optional. If you leave out the file arguments, use **Open files** in the app to choose them.
 
-Options: `--port 8720`, `--no-browser`, `--native` (opens a desktop window; needs `uv add pywebview`).
+Options: `--port 8720`, `--host 127.0.0.1`, `--no-browser`, `--native` (opens a desktop window; needs `uv add pywebview`).
+
+## Deploy (internal, Azure AD sign-in)
+
+The hosted app signs reviewers in with Microsoft (Entra ID) and gives each person their own workspace: what one reviewer opens, nobody else sees. It runs as one Chainguard container behind its own nginx ingress, following the platform's standalone Helm profile.
+
+| Piece | Where |
+|---|---|
+| Sign-in | `policy_viewer/auth.py`, turned on with `PV_AUTH=azure`. Every route except `/health` and the sign-in routes needs a session. The app refuses to listen beyond localhost without sign-in. |
+| Image | `Dockerfile` (multi-stage Chainguard, non-root, port 8080). All dependencies are on PyPI. |
+| Chart | `helmcharts/policy-trace/`: one replica, own ingress with TLS, `/tmp` scratch volume, read-only root filesystem. |
+| Settings | `.env.example` lists every variable. `AZURE_AD_CLIENT_SECRET` and `SESSION_SECRET` are secrets. |
+
+What each team provides:
+
+- **IT (Entra ID)**: a single-tenant app registration with the redirect URI `https://<host>/auth/callback`, a client secret, and "Assignment required" on its enterprise application, with the reviewers (or a group) assigned.
+- **DevOps**: an image repository and CI build, the ingress host and TLS, the Helm release in an environment, and the two secrets.
+
+```bash
+make docker-build && make docker-run      # local check with a filled-in .env
+make helm-lint && make helm-template
+```
+
+Uploaded policies and rendered PDF pages stay in the pod's scratch space and disappear when it restarts. One replica only: each reviewer's open policy is held in memory, and NiceGUI keeps a live connection per tab.
 
 ## What you see
 
@@ -52,9 +75,10 @@ The PDF on the left, and on the right a switcher between three views of the same
 - `policy_viewer/engine.py`: parsing, anchors, checks and path simulation. No UI.
 - `policy_viewer/views.py`: HTML for the panes and the inspector.
 - `policy_viewer/pathways.py`: starting points and the tree from the XML routing, the layered graph from the JSON.
-- `policy_viewer/app.py`: the NiceGUI app.
+- `policy_viewer/app.py`: the NiceGUI app, with one workspace per signed-in reviewer.
+- `policy_viewer/auth.py`: Azure AD sign-in for the hosted app.
 - `policy_viewer/static/`: styles, the Trace page script (`app.js`) and the Pathways page script (`paths.js`).
-- `tests/`: equivalence, mutation and pathway tests. Point them at real files:
+- `tests/`: sign-in, equivalence, mutation and pathway tests. The policy tests need real files:
 
 ```bash
 POLICY_XML=policy.xml POLICY_JSON=policy.json uv run pytest -q

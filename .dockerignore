@@ -1,0 +1,14 @@
+.git
+.venv
+.claude
+.pytest_cache
+.nicegui
+.policy_viewer_cache
+**/__pycache__
+tests
+helmcharts
+*.xml
+*.json
+*.pdf
+.env
+.env.*

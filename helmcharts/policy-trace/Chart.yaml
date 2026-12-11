@@ -1,0 +1,7 @@
+apiVersion: v2
+name: policy-trace
+description: Policy Trace — review InterQual policy JSON and PDF against the source XML (Azure AD sign-in, own ingress)
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+# NO dependencies — self-contained vanilla-Helm chart (standalone profile); does NOT ride shared Keycloak + genesis-gateway.

@@ -1,0 +1,8 @@
+Policy Trace is deploying as {{ include "policy-trace.fullname" . }}.
+{{- if .Values.ingress.enabled }}
+Open: https://{{ (index .Values.ingress.hosts 0).host }}
+{{- end }}
+
+Before reviewers can sign in, the Entra ID app registration needs the redirect URI
+  {{ .Values.env.PUBLIC_URL }}/auth/callback
+and "Assignment required" turned on for its enterprise application.

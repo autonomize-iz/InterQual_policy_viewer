@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Trace InterQual policy JSON and PDF back to the source XML"
 requires-python = ">=3.12"
 dependencies = [
+    "msal>=1.31",
     "nicegui>=4.1.0",
     "pymupdf>=2.2",
 ]

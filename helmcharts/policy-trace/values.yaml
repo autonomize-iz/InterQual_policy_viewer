@@ -1,0 +1,100 @@
+# One replica: each reviewer's loaded policy lives in the pod's memory and NiceGUI keeps a
+# live connection per browser tab, so extra replicas would need sticky sessions. Keep at 1.
+replicaCount: 1
+strategy:
+  type: Recreate
+
+image:
+  repository: <image-repo>/policy-trace     # set by DevOps / CI
+  pullPolicy: IfNotPresent
+  tag: ""                                   # CI overwrites
+imagePullSecrets:
+  - name: acr-auth
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: false
+  automount: false
+  annotations: {}
+  name: ""
+podAnnotations: {}
+podLabels: {}
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  fsGroup: 65532
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+
+service:
+  type: ClusterIP
+  port: 8080
+
+# Azure AD (self-auth) fork: the app's own public nginx + cert-manager ingress.
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    nginx.ingress.kubernetes.io/proxy-body-size: "50m"       # policy PDFs and XML exports
+    # NiceGUI keeps a websocket open per tab; don't cut it after nginx's default 60s
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+  hosts:
+    - host: <ingress-host>
+      paths:
+        - path: /
+          pathType: Prefix
+  tls:
+    - hosts: ["<ingress-host>"]
+      secretName: policy-trace-tls
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    cpu: "1"
+    memory: 1536Mi
+
+startupProbe:
+  httpGet:
+    path: /health
+    port: http
+  initialDelaySeconds: 5
+  periodSeconds: 5
+  failureThreshold: 30
+livenessProbe:
+  httpGet:
+    path: /health
+    port: http
+  periodSeconds: 30
+readinessProbe:
+  httpGet:
+    path: /health
+    port: http
+  periodSeconds: 15
+
+# Uploaded policies and rendered PDF pages: scratch space only, gone when the pod restarts.
+scratch:
+  sizeLimit: 2Gi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+env:                                        # non-secret → ConfigMap
+  PV_AUTH: "azure"
+  AZURE_AD_TENANT_ID: ""                    # Autonomize tenant id
+  AZURE_AD_CLIENT_ID: ""                    # app registration client id
+  PUBLIC_URL: "https://<ingress-host>"      # redirect URI = PUBLIC_URL/auth/callback
+  ALLOWED_EMAILS: ""                        # optional allow-list on top of the tenant
+
+secretEnv:                                  # → Secret; supply at install time, never commit values
+  AZURE_AD_CLIENT_SECRET: ""
+  SESSION_SECRET: ""

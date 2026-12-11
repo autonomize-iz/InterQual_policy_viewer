@@ -1,0 +1,19 @@
+# Ship this as the chart's .helmignore (the standard helm-create set).
+# Copy verbatim to <chart>/.helmignore — siblings don't all carry one, so use this.
+# Patterns can be matched against the path. Lines starting with # are comments.
+.DS_Store
+.git/
+.gitignore
+.bzr/
+.hg/
+.hgignore
+.svn/
+*.tmp
+*.bak
+*.swp
+*.orig
+*~
+.project
+.idea/
+*.tmproj
+.vscode/

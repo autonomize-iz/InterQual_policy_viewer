@@ -6,16 +6,19 @@ or just  uv run python -m policy_viewer  and open the files from the app.
 from __future__ import annotations
 
 import argparse
+import copy
+import hashlib
+import ipaddress
 import json
 import os
-import hashlib
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from fastapi import Request
 from nicegui import app, events, ui
 
-from . import pathways, views
+from . import auth, pathways, views
 from .engine import Trace, build_trace, render_pdf_pages
 
 STATIC = Path(__file__).parent / "static"
@@ -35,10 +38,23 @@ class State:
     error: str | None = None
 
 
-S = State()
+DEFAULT = State()  # files given on the command line; every new workspace starts from these
+STATES: dict[str, State] = {}  # one workspace per signed-in person ("local" when sign-in is off)
 
 
-def load(xml: Path | None, js: Path | None, pdf: Path | None) -> None:
+def state_for(request: Request) -> tuple[State, str]:
+    key = auth.user_key(request)
+    if key not in STATES:
+        STATES[key] = copy.copy(DEFAULT)
+    return STATES[key], key
+
+
+@app.get("/health", include_in_schema=False)
+def health() -> dict:
+    return {"status": "ok"}
+
+
+def load(S: State, xml: Path | None, js: Path | None, pdf: Path | None) -> None:
     S.xml, S.json, S.pdf = xml, js, pdf
     S.trace, S.pages, S.error = None, [], None
     if not (xml and js):
@@ -53,7 +69,7 @@ def load(xml: Path | None, js: Path | None, pdf: Path | None) -> None:
         S.trace, S.error = None, f"{type(exc).__name__}: {exc}"
 
 
-def open_dialog() -> None:
+def open_dialog(S: State, key: str) -> None:
     picked: dict[str, Path] = {}
     with ui.dialog() as dlg, ui.card().classes("w-[560px] p-6 gap-3"):
         ui.label("Open a policy").classes("text-lg font-semibold")
@@ -62,7 +78,7 @@ def open_dialog() -> None:
 
         def slot(kind: str, label: str, accept: str):
             async def handle(e: events.UploadEventArguments):
-                target = WORK / "uploads" / kind
+                target = WORK / "uploads" / key / kind
                 target.mkdir(parents=True, exist_ok=True)
                 path = target / Path(e.file.name).name
                 await e.file.save(path)
@@ -83,7 +99,7 @@ def open_dialog() -> None:
             if "xml" not in picked and not S.xml or "json" not in picked and not S.json:
                 ui.notify("The XML and the JSON are required.", type="warning")
                 return
-            load(picked.get("xml", S.xml), picked.get("json", S.json), picked.get("pdf", S.pdf))
+            load(S, picked.get("xml", S.xml), picked.get("json", S.json), picked.get("pdf", S.pdf))
             dlg.close()
             ui.navigate.reload()
 
@@ -97,7 +113,7 @@ NAV = [("/", "compare_arrows", "Trace", "PDF, JSON and XML side by side"),
        ("/pathways", "alt_route", "Pathways", "Walk the policy step by step")]
 
 
-def page_shell(active: str) -> Trace | None:
+def page_shell(active: str, request: Request) -> tuple[Trace | None, State]:
     """Assets, the collapsible side menu and the header shared by every page."""
     v = int(max((STATIC / f).stat().st_mtime for f in ("app.css", "app.js", "paths.js")))  # bust the browser cache
     ui.add_head_html("<script>if (localStorage.getItem('pv.nav') === 'min') "
@@ -105,6 +121,8 @@ def page_shell(active: str) -> Trace | None:
     ui.add_head_html(f'<link rel="stylesheet" href="/pv-static/app.css?v={v}">')
     ui.add_head_html(f'<script src="/pv-static/app.js?v={v}"></script>')
     ui.add_head_html(f'<script src="/pv-static/paths.js?v={v}"></script>')
+    S, key = state_for(request)
+    user = auth.current_user(request)
     links = "".join(
         f'<a href="{href}" class="{"on" if href == active else ""}" title="{views.E(tip)}">'
         f'<span class="material-icons">{ic}</span><span class="lbl">{views.E(name)}</span></a>'
@@ -113,7 +131,10 @@ def page_shell(active: str) -> Trace | None:
         '<nav class="pv-nav"><div class="nav-brand"><div class="pv-logo"><span class="material-icons">account_tree</span></div>'
         '<span class="lbl">Policy Trace</span></div>'
         f'<div class="nav-links">{links}</div>'
-        '<button class="nav-toggle" onclick="PVNav.toggle()" title="Collapse or expand the menu">'
+        + (f'<a class="nav-user" href="/logout" title="Sign out {views.E(user.get("email", ""))}">'
+           '<span class="material-icons">logout</span>'
+           f'<span class="lbl">Sign out<small>{views.E(user.get("name", ""))}</small></span></a>' if user else "")
+        + '<button class="nav-toggle" onclick="PVNav.toggle()" title="Collapse or expand the menu">'
         '<span class="material-icons">chevron_left</span><span class="lbl">Collapse</span></button></nav>')
     t = S.trace
 
@@ -133,7 +154,7 @@ def page_shell(active: str) -> Trace | None:
             cls, txt, ic = (("bad", f"JSON differs from XML on {bad} of {len(t.scenarios)} answer paths", "error")
                             if bad else ("ok", f"JSON matches XML · {len(t.scenarios)}/{len(t.scenarios)} answer paths", "verified"))
             ui.html(f'<div class="pv-verdict {cls}"><span class="material-icons">{ic}</span>{txt}</div>', sanitize=False)
-        ui.button("Open files", icon="folder_open", on_click=open_dialog).props(
+        ui.button("Open files", icon="folder_open", on_click=lambda: open_dialog(S, key)).props(
             "unelevated no-caps color=white text-color=indigo-10").classes("ml-2" if t else "ml-auto")
 
     if not t:
@@ -144,11 +165,11 @@ def page_shell(active: str) -> Trace | None:
                 "text-slate-600")
             if S.error:
                 ui.label(f"Could not read the files: {S.error}").classes("text-red-600 text-sm")
-            ui.button("Open files", icon="folder_open", on_click=open_dialog).props("unelevated color=indigo")
-    return t
+            ui.button("Open files", icon="folder_open", on_click=lambda: open_dialog(S, key)).props("unelevated color=indigo")
+    return t, S
 
 
-def pdf_section(t: Trace) -> str:
+def pdf_section(t: Trace, S: State) -> str:
     return (f'<section class="pane" id="pane-pdf"><div class="pane-head"><span class="ph-badge pdf">PDF</span>'
             f'<div><div class="ph-t">Human-readable view</div><div class="ph-s">Reference only · not used by Decide</div></div>'
             f'<div class="zoom"><button onclick="PV.zoom(-0.25)" title="Zoom out"><span class="material-icons pv-ic">remove</span></button>'
@@ -158,14 +179,14 @@ def pdf_section(t: Trace) -> str:
 
 
 @ui.page("/")
-def index() -> None:
-    t = page_shell("/")
+def index(request: Request) -> None:
+    t, S = page_shell("/", request)
     if not t:
         return
 
     n_warn = sum(1 for c in t.checks if c.level in ("warn", "error"))
     with ui.element("div").classes("pv-main"):
-        ui.html(pdf_section(t), sanitize=False)
+        ui.html(pdf_section(t, S), sanitize=False)
         ui.html(
             f'<section class="pane" id="pane-json"><div class="pane-head"><span class="ph-badge json">JSON</span>'
             f'<div><div class="ph-t">Decide logic</div><div class="ph-s">{views.E(S.json.name)}</div></div>'
@@ -197,8 +218,8 @@ def index() -> None:
 
 
 @ui.page("/pathways")
-def pathways_page() -> None:
-    t = page_shell("/pathways")
+def pathways_page(request: Request) -> None:
+    t, S = page_shell("/pathways", request)
     if not t:
         return
     model = pathways.build_model(t)
@@ -207,7 +228,7 @@ def pathways_page() -> None:
                   for k, ic, lbl in [("walk", "directions_walk", "Walkthrough"), ("tree", "account_tree", "Tree"),
                                      ("graph", "hub", "Graph")])
     with ui.element("div").classes("pw-main"):
-        ui.html(pdf_section(t), sanitize=False)
+        ui.html(pdf_section(t, S), sanitize=False)
         ui.html(
             f'<section class="pane" id="pane-pw"><div class="pane-head"><span class="ph-badge path">Pathways</span>'
             f'<div><div class="ph-t" id="pw-head-t">Walk the algorithm</div><div class="ph-s" id="pw-head-s"></div></div>'
@@ -226,13 +247,28 @@ def main() -> None:
     p.add_argument("--xml", type=Path)
     p.add_argument("--json", type=Path)
     p.add_argument("--pdf", type=Path)
+    p.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"),
+                   help="address to listen on (default 127.0.0.1; use 0.0.0.0 in a container)")
     p.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8710)))
     p.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
     p.add_argument("--native", action="store_true", help="open in a desktop window (needs pywebview)")
     a = p.parse_args()
-    load(a.xml, a.json, a.pdf)
-    ui.run(title="Policy Trace", port=a.port, reload=False, show=not a.no_browser, native=a.native,
+    auth.install(app)
+    if not auth.enabled() and not _is_loopback(a.host) and os.environ.get("PV_ALLOW_NO_AUTH") != "true":
+        raise SystemExit(f"Refusing to listen on {a.host} without sign-in. Set PV_AUTH=azure (see policy_viewer/auth.py), "
+                         "or PV_ALLOW_NO_AUTH=true if this network is already protected.")
+    load(DEFAULT, a.xml, a.json, a.pdf)
+    ui.run(title="Policy Trace", host=a.host, port=a.port, reload=False, show=not a.no_browser, native=a.native,
            favicon="🧭", dark=False, reconnect_timeout=30)
+
+
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
 
 
 if __name__ in {"__main__", "__mp_main__"}:
