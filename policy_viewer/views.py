@@ -312,8 +312,8 @@ def _checks(cl) -> str:
 
 def inspector_empty() -> str:
     return ('<div class="ins-empty">'
-            f'{icon("touch_app")} Click any question or answer in the <b>PDF</b>, the <b>JSON logic</b> or the <b>XML</b> '
-            'to see where it appears in the other two. Use the tabs above the JSON for checks, coverage and every answer path.</div>')
+            f'{icon("touch_app")}<span>Click any question or answer in the <b>PDF</b>, the <b>JSON logic</b> or the <b>XML</b> '
+            'to see where it appears in the other two. Use the tabs above the JSON for checks, coverage and every answer path.</span></div>')
 
 
 def inspector(t: Trace, kind: str, ident: str) -> str:

@@ -110,12 +110,13 @@ window.PV = {
   reveal(containerSel, itemSel) {
     const c = document.querySelector(containerSel);
     const el = c && c.querySelector(itemSel);
-    if (!el) return;
+    if (!el) return false;
     const cr = c.getBoundingClientRect(), er = el.getBoundingClientRect();
     const opts = { behavior: 'smooth' };
     if (er.top < cr.top + 20 || er.bottom > cr.bottom - 20) opts.top = c.scrollTop + er.top - cr.top - cr.height / 3;
     if (er.left < cr.left || er.right > cr.right) opts.left = c.scrollLeft + er.left - cr.left - 20;
     if ('top' in opts || 'left' in opts) c.scrollTo(opts);
+    return true;
   },
   scrollXml(line) {
     const c = document.querySelector('#pane-xml .pane-body');
@@ -148,4 +149,12 @@ window.PV = {
     if (c) this.reveal('#pane-pdf .pane-body', '.preg.hl-strong');
   },
   expandAll(open) { document.querySelectorAll('.jtree details').forEach((d) => (d.open = open)); },
+};
+
+// Collapsible side menu, remembered between visits.
+window.PVNav = {
+  toggle() {
+    const min = document.documentElement.classList.toggle('nav-min');
+    localStorage.setItem('pv.nav', min ? 'min' : '');
+  },
 };

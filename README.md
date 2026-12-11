@@ -27,6 +27,20 @@ Options: `--port 8720`, `--no-browser`, `--native` (opens a desktop window; need
 | XML | The source file with line numbers. Green dot = choice cited by the JSON, grey = choice that only leads to "not met". |
 | Inspector (bottom) | Details for the selected item: XML lines, checks, PDF text, the JSON nodes that cite it, or the steps of a path. |
 
+The menu on the left (collapse it with the arrow at the bottom) switches between **Trace** and **Pathways**.
+
+### Pathways
+
+The PDF on the left, and on the right a switcher between three views of the same policy:
+
+| View | Built from | Shows |
+|---|---|---|
+| Walkthrough | XML | Pick a starting point, then answer one question at a time as the XML routes it, until you reach a decision. Each step shows the XML rule that fired. The decision says whether the JSON gives the same result for your answers. Click an earlier step to change it. |
+| Tree | XML | Every route from each starting point to a decision. Each choose-one answer gets its own branch, so later questions repeat under every branch that reaches them. Choose-all questions branch once per XML rule. Each outcome shows whether the JSON agrees, and a tick once you have walked it. |
+| Graph | JSON | The Decide logic with each node drawn once: a circle per criterion (coloured by GQID) and a box per AND / OR / NOT gate. Click a node to highlight everything under it and its text in the PDF. Drag to pan, scroll to zoom. |
+
+**Starting points**: the first question whose answers lead different ways (for the loop-recorder policy, GQID 100, the request type) is the fork. Each of its answers is a starting point. Questions before it, such as age, are asked on every pathway.
+
 ## How the trace works
 
 - **JSON → XML** is exact. Each criterion's `clause_id` ends in `<GQID>=<choice>`, which identifies a `<Question>`, its `<QuestionDef>` and a `<Choice>`. Notes match by `NoteCID`; outcomes match by `GRID`.
@@ -37,9 +51,10 @@ Options: `--port 8720`, `--no-browser`, `--native` (opens a desktop window; need
 
 - `policy_viewer/engine.py`: parsing, anchors, checks and path simulation. No UI.
 - `policy_viewer/views.py`: HTML for the panes and the inspector.
+- `policy_viewer/pathways.py`: starting points and the tree from the XML routing, the layered graph from the JSON.
 - `policy_viewer/app.py`: the NiceGUI app.
-- `policy_viewer/static/`: styles and the click-to-highlight script.
-- `tests/test_engine.py`: equivalence and mutation tests. Point them at real files:
+- `policy_viewer/static/`: styles, the Trace page script (`app.js`) and the Pathways page script (`paths.js`).
+- `tests/`: equivalence, mutation and pathway tests. Point them at real files:
 
 ```bash
 POLICY_XML=policy.xml POLICY_JSON=policy.json uv run pytest -q

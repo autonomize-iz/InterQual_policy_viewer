@@ -1,21 +1,10 @@
 """Run with: POLICY_XML=... POLICY_JSON=... POLICY_PDF=... uv run pytest -q"""
 import copy
-import os
-from pathlib import Path
 
-import pytest
+from policy_viewer.engine import json_eval, simulate
+from tests.conftest import needs_policy
 
-from policy_viewer.engine import build_trace, json_eval, simulate
-
-XML = os.environ.get("POLICY_XML")
-JSON = os.environ.get("POLICY_JSON")
-PDF = os.environ.get("POLICY_PDF")
-pytestmark = pytest.mark.skipif(not (XML and JSON), reason="set POLICY_XML and POLICY_JSON")
-
-
-@pytest.fixture(scope="module")
-def trace():
-    return build_trace(Path(XML), Path(JSON), Path(PDF) if PDF else None)
+pytestmark = needs_policy
 
 
 def test_json_matches_xml(trace):

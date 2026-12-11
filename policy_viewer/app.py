@@ -6,6 +6,7 @@ or just  uv run python -m policy_viewer  and open the files from the app.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import hashlib
 import tempfile
@@ -14,7 +15,7 @@ from pathlib import Path
 
 from nicegui import app, events, ui
 
-from . import views
+from . import pathways, views
 from .engine import Trace, build_trace, render_pdf_pages
 
 STATIC = Path(__file__).parent / "static"
@@ -92,15 +93,31 @@ def open_dialog() -> None:
     dlg.open()
 
 
-@ui.page("/")
-def index() -> None:
-    v = int(max((STATIC / f).stat().st_mtime for f in ("app.css", "app.js")))  # bust the browser cache on change
+NAV = [("/", "compare_arrows", "Trace", "PDF, JSON and XML side by side"),
+       ("/pathways", "alt_route", "Pathways", "Walk the policy step by step")]
+
+
+def page_shell(active: str) -> Trace | None:
+    """Assets, the collapsible side menu and the header shared by every page."""
+    v = int(max((STATIC / f).stat().st_mtime for f in ("app.css", "app.js", "paths.js")))  # bust the browser cache
+    ui.add_head_html("<script>if (localStorage.getItem('pv.nav') === 'min') "
+                     "document.documentElement.classList.add('nav-min');</script>")
     ui.add_head_html(f'<link rel="stylesheet" href="/pv-static/app.css?v={v}">')
     ui.add_head_html(f'<script src="/pv-static/app.js?v={v}"></script>')
+    ui.add_head_html(f'<script src="/pv-static/paths.js?v={v}"></script>')
+    links = "".join(
+        f'<a href="{href}" class="{"on" if href == active else ""}" title="{views.E(tip)}">'
+        f'<span class="material-icons">{ic}</span><span class="lbl">{views.E(name)}</span></a>'
+        for href, ic, name, tip in NAV)
+    ui.add_body_html(
+        '<nav class="pv-nav"><div class="nav-brand"><div class="pv-logo"><span class="material-icons">account_tree</span></div>'
+        '<span class="lbl">Policy Trace</span></div>'
+        f'<div class="nav-links">{links}</div>'
+        '<button class="nav-toggle" onclick="PVNav.toggle()" title="Collapse or expand the menu">'
+        '<span class="material-icons">chevron_left</span><span class="lbl">Collapse</span></button></nav>')
     t = S.trace
 
     with ui.element("div").classes("pv-header"):
-        ui.html('<div class="pv-logo"><span class="material-icons">account_tree</span></div>', sanitize=False)
         with ui.column().classes("gap-0 min-w-0"):
             ui.label(t.xml.title if t else "Policy Trace").classes("pv-title")
             if t:
@@ -128,17 +145,27 @@ def index() -> None:
             if S.error:
                 ui.label(f"Could not read the files: {S.error}").classes("text-red-600 text-sm")
             ui.button("Open files", icon="folder_open", on_click=open_dialog).props("unelevated color=indigo")
-        return
+    return t
 
-    n_warn = sum(1 for c in t.checks if c.level in ("warn", "error"))
-    with ui.element("div").classes("pv-main"):
-        ui.html(
-            f'<section class="pane" id="pane-pdf"><div class="pane-head"><span class="ph-badge pdf">PDF</span>'
+
+def pdf_section(t: Trace) -> str:
+    return (f'<section class="pane" id="pane-pdf"><div class="pane-head"><span class="ph-badge pdf">PDF</span>'
             f'<div><div class="ph-t">Human-readable view</div><div class="ph-s">Reference only · not used by Decide</div></div>'
             f'<div class="zoom"><button onclick="PV.zoom(-0.25)" title="Zoom out"><span class="material-icons pv-ic">remove</span></button>'
             f'<span class="zoom-val" onclick="PV.zoom(0)" title="Fit width">100%</span>'
             f'<button onclick="PV.zoom(0.25)" title="Zoom in"><span class="material-icons pv-ic">add</span></button></div></div>'
-            f'<div class="pane-body">{views.pdf_pane(t, S.pages or [])}</div></section>', sanitize=False)
+            f'<div class="pane-body">{views.pdf_pane(t, S.pages or [])}</div></section>')
+
+
+@ui.page("/")
+def index() -> None:
+    t = page_shell("/")
+    if not t:
+        return
+
+    n_warn = sum(1 for c in t.checks if c.level in ("warn", "error"))
+    with ui.element("div").classes("pv-main"):
+        ui.html(pdf_section(t), sanitize=False)
         ui.html(
             f'<section class="pane" id="pane-json"><div class="pane-head"><span class="ph-badge json">JSON</span>'
             f'<div><div class="ph-t">Decide logic</div><div class="ph-s">{views.E(S.json.name)}</div></div>'
@@ -167,6 +194,31 @@ def index() -> None:
     ui.on("pv_select", on_select)
     data = views.client_data(t, S.pages or []).replace("</", "<\\/")
     ui.add_body_html(f"<script>window.addEventListener('load', () => PV.init({data}));</script>")
+
+
+@ui.page("/pathways")
+def pathways_page() -> None:
+    t = page_shell("/pathways")
+    if not t:
+        return
+    model = pathways.build_model(t)
+    graph, adj = pathways.graph_svg(t)
+    seg = "".join(f'<button data-view="{k}"><span class="material-icons pv-ic">{ic}</span>{lbl}</button>'
+                  for k, ic, lbl in [("walk", "directions_walk", "Walkthrough"), ("tree", "account_tree", "Tree"),
+                                     ("graph", "hub", "Graph")])
+    with ui.element("div").classes("pw-main"):
+        ui.html(pdf_section(t), sanitize=False)
+        ui.html(
+            f'<section class="pane" id="pane-pw"><div class="pane-head"><span class="ph-badge path">Pathways</span>'
+            f'<div><div class="ph-t" id="pw-head-t">Walk the algorithm</div><div class="ph-s" id="pw-head-s"></div></div>'
+            f'<div class="seg">{seg}</div></div>'
+            f'<div class="pane-body pw-body">'
+            f'<div class="pwview" id="pw-walk"></div>'
+            f'<div class="pwview" id="pw-tree">{pathways.tree_html(t, model)}</div>'
+            f'<div class="pwview" id="pw-graph">{graph}</div>'
+            f'</div></section>', sanitize=False)
+    data = json.dumps({**pathways.client_model(t, model), "graph": adj}, separators=(",", ":")).replace("</", "<\\/")
+    ui.add_body_html(f"<script>window.addEventListener('load', () => PW.init({data}));</script>")
 
 
 def main() -> None:
