@@ -14,6 +14,28 @@ The app opens in your browser at http://localhost:8710. The PDF is optional. If 
 
 Options: `--port 8720`, `--host 127.0.0.1`, `--no-browser`, `--native` (opens a desktop window; needs `uv add pywebview`).
 
+## Shared Azure Virtual Desktop (no server needed)
+
+Colleagues run their own copy on a shared AVD, straight from a shared drive.
+
+**One-time setup (owner)**
+
+1. Put this repository on the shared drive, for example `S:\PolicyTrace` (a `git clone`, or a copy). Colleagues only need read access.
+2. Put `uv.exe` (Windows x64, from the official uv releases) in `S:\PolicyTrace\tools\`.
+3. Tell colleagues to double-click `S:\PolicyTrace\scripts\windows\Start-PolicyTrace.cmd`.
+
+**What happens when a colleague runs it**
+
+- The first run sets up Python and the packages in their own profile (`%LOCALAPPDATA%\PolicyTrace`) and takes a minute or two. Later runs start in seconds. Nothing is written to the shared drive.
+- The app picks a free port, so several people can use it on the same desktop at once, and opens in their browser.
+- Closing the black window stops it.
+
+To update everyone, update the folder on the shared drive (`git pull`). Each person's setup refreshes on their next start.
+
+The first run downloads Python and packages from the internet. If the AVD has no internet access, run the launcher once on a machine that does and copy its `%LOCALAPPDATA%\PolicyTrace\python` and `uv-cache` folders into the same place on the AVD, or ask IT to allow `github.com`, `pypi.org` and `files.pythonhosted.org`.
+
+On a multi-session desktop, everyone shares one `localhost`. A colleague on the same AVD could open your Policy Trace address if they knew its port. Use the hosted option below if reviewers must not see each other's open policies.
+
 ## Deploy (internal, Azure AD sign-in)
 
 The hosted app signs reviewers in with Microsoft (Entra ID) and gives each person their own workspace: what one reviewer opens, nobody else sees. It runs as one Chainguard container behind its own nginx ingress, following the platform's standalone Helm profile.
@@ -78,6 +100,7 @@ The PDF on the left, and on the right a switcher between three views of the same
 - `policy_viewer/app.py`: the NiceGUI app, with one workspace per signed-in reviewer.
 - `policy_viewer/auth.py`: Azure AD sign-in for the hosted app.
 - `policy_viewer/static/`: styles, the Trace page script (`app.js`) and the Pathways page script (`paths.js`).
+- `scripts/windows/Start-PolicyTrace.cmd`: the shared-AVD launcher.
 - `tests/`: sign-in, equivalence, mutation and pathway tests. The policy tests need real files:
 
 ```bash

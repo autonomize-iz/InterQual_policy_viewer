@@ -258,8 +258,29 @@ def main() -> None:
         raise SystemExit(f"Refusing to listen on {a.host} without sign-in. Set PV_AUTH=azure (see policy_viewer/auth.py), "
                          "or PV_ALLOW_NO_AUTH=true if this network is already protected.")
     load(DEFAULT, a.xml, a.json, a.pdf)
-    ui.run(title="Policy Trace", host=a.host, port=a.port, reload=False, show=not a.no_browser, native=a.native,
+    port = _free_port(a.host, a.port)
+    if port != a.port:
+        print(f"Port {a.port} is in use (another session?), using {port} instead.")
+    print(f"Policy Trace: http://{'localhost' if _is_loopback(a.host) else a.host}:{port}", flush=True)
+    ui.run(title="Policy Trace", host=a.host, port=port, reload=False, show=not a.no_browser, native=a.native,
            favicon="🧭", dark=False, reconnect_timeout=30)
+
+
+def _free_port(host: str, preferred: int) -> int:
+    """The preferred port if nobody is using it, otherwise any free one.
+
+    On a shared (multi-session) desktop several people run the app on the same machine.
+    """
+    import socket
+
+    for port in (preferred, 0):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind(("127.0.0.1" if host == "localhost" else host, port))
+                return s.getsockname()[1]
+            except OSError:
+                continue
+    return preferred
 
 
 def _is_loopback(host: str) -> bool:

@@ -11,3 +11,6 @@ wheels/
 .pytest_cache/
 .policy_viewer_cache/
 .claude/
+
+# launcher binaries (see tools/README.md)
+tools/*.exe
